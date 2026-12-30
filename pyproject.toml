@@ -45,7 +45,10 @@ name = "quality-gates-toolkit"
 # that the token can reach the caller repository instead of reporting its
 # status, and states in its own output that pull-requests write capability
 # is deliberately not pre-validated (D-0005 amendment, PR #98).
-version = "1.9.3"
+# 1.10.0 carries the generic checks composite for repositories without a
+# package manager (D-0031, PR #105) and pins the parser pack used by tests
+# and judge prefetch to 1.16.1 (PR #105).
+version = "1.10.0"
 description = "Reusable GitHub Actions workflows, pre-commit hooks, and Python tooling for deterministic and LLM-assisted quality gates."
 readme = "README.md"
 requires-python = ">=3.12"

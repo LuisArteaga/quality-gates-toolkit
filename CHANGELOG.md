@@ -10,7 +10,12 @@ Each section below is mirrored verbatim into the matching
 (D-0018). Release 1.5.0 was never cut: its content shipped in the combined
 1.6.0 release.
 
-## [Unreleased]
+## [1.10.0] - 2026-12-30
+
+Carries the generic checks composite (issue #87) and the parser-pack pin. The
+workflow, test and decision-record changes themselves landed on `main` in
+**PR #105**; what the release train adds is the pin bump to `v1.10.0`, this
+section, and the README release pin.
 
 ### Added
 
@@ -544,7 +549,8 @@ shipped in 1.6.0 (`pyproject.toml` documents the skip).
   `toolkit-ref` defaults (D-0007), and the ADR-lite decision log
   (D-0001–D-0006).
 
-[unreleased]: https://github.com/LuisArteaga/quality-gates-toolkit/compare/v1.9.3...HEAD
+[unreleased]: https://github.com/LuisArteaga/quality-gates-toolkit/compare/v1.10.0...HEAD
+[1.10.0]: https://github.com/LuisArteaga/quality-gates-toolkit/compare/v1.9.3...v1.10.0
 [1.9.3]: https://github.com/LuisArteaga/quality-gates-toolkit/compare/v1.9.2...v1.9.3
 [1.9.2]: https://github.com/LuisArteaga/quality-gates-toolkit/compare/v1.9.1...v1.9.2
 [1.9.1]: https://github.com/LuisArteaga/quality-gates-toolkit/compare/v1.9.0...v1.9.1

@@ -11,7 +11,7 @@ on:
       toolkit-ref:
         description: Toolkit ref for the scanner and judge implementation checkouts.
         type: string
-        default: "v1.9.3"
+        default: "v1.10.0"
       scan-paths:
         description: Space-separated paths for Semgrep to scan.
         type: string
