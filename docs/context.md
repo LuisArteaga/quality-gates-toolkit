@@ -84,6 +84,16 @@ Orchestrator-runtime concerns (loop/phase span state machines, persistent
 telemetry state files, merge automation) are deliberately out of scope and
 were removed from the ported code; see DECISIONS.md D-0009.
 
+## Generic checks (D-0031)
+
+`generic-checks.yml` requires no project manifest. Secret scan and Semgrep
+(no pip-audit) run in parallel. Lint requires successful enabled scans and
+runs trusted caller Bash at repository root, or succeeds without linting for
+an empty command. Only the PR review job receives judge secrets. It requires
+successful lint and enabled scans and, unlike the language composites, defaults
+on. The composite canary disables review and checks a temporary SQL fixture
+before and after planting a synthetic marker.
+
 ## Decisions
 
 Architecture decisions are recorded as D-0001… in `DECISIONS.md` at the

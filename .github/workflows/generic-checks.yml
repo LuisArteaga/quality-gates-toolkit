@@ -1,0 +1,124 @@
+name: Generic checks (composite)
+
+# For callers without a package manager or test framework. Relative calls
+# resolve at the same commit as this composite; toolkit-ref selects the
+# implementation checkout. Review defaults ON: enable it here only if no
+# other composite reviews the same PR (D-0020).
+
+on:
+  workflow_call:
+    inputs:
+      toolkit-ref:
+        description: Toolkit ref for the scanner and judge implementation checkouts.
+        type: string
+        default: "v1.9.3"
+      scan-paths:
+        description: Space-separated paths for Semgrep to scan.
+        type: string
+        default: "."
+      enable-secret-scan:
+        description: Run the toolkit secret scanner on all tracked files.
+        type: boolean
+        default: true
+      enable-security:
+        description: Run the security workflow.
+        type: boolean
+        default: true
+      enable-semgrep:
+        description: Run Semgrep inside the security workflow.
+        type: boolean
+        default: true
+      enable-llm-review:
+        description: Run the LLM judges on pull requests after deterministic gates pass.
+        type: boolean
+        default: true
+      config-path:
+        description: Judge config path relative to the caller repository root.
+        type: string
+        default: "config/factory.json"
+      batch-budget-chars:
+        description: Per-batch character budget for splitting the judge diff.
+        type: string
+        default: "200000"
+      lint-command:
+        description: >-
+          Trusted Bash code to run at the caller repository root. Never build
+          this command from untrusted PR data. Empty succeeds without linting.
+        type: string
+        default: ""
+    secrets:
+      openrouter-api-key:
+        description: OpenRouter API key, needed only when the judges run.
+        required: false
+      judge-token:
+        description: Optional review-posting token; falls back to github.token.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  secretscan:
+    if: inputs.enable-secret-scan
+    uses: ./.github/workflows/secret-scan.yml
+    permissions:
+      contents: read
+    with:
+      toolkit-ref: ${{ inputs.toolkit-ref }}
+
+  security:
+    if: inputs.enable-security
+    uses: ./.github/workflows/security.yml
+    permissions:
+      contents: read
+    with:
+      toolkit-ref: ${{ inputs.toolkit-ref }}
+      scan-paths: ${{ inputs.scan-paths }}
+      enable-semgrep: ${{ inputs.enable-semgrep }}
+      # No installable Python project is required of the caller.
+      enable-pip-audit: false
+
+  lint:
+    # Override implicit skip propagation only for deliberately disabled scans.
+    needs: [secretscan, security]
+    if: >-
+      ${{ !cancelled() &&
+          (!inputs.enable-secret-scan || needs.secretscan.result == 'success') &&
+          (!inputs.enable-security || needs.security.result == 'success') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out caller repository
+        if: inputs.lint-command != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Only this step interprets caller code. It receives no judge secrets.
+      # Bash accepts an empty command, so the job still reports success.
+      - name: Run caller lint command
+        env:
+          LINT_COMMAND: ${{ inputs.lint-command }}
+        run: bash -e -o pipefail -c "$LINT_COMMAND"
+
+  llmreview:
+    needs: [secretscan, security, lint]
+    if: >-
+      ${{ inputs.enable-llm-review &&
+          !cancelled() &&
+          (!inputs.enable-secret-scan || needs.secretscan.result == 'success') &&
+          (!inputs.enable-security || needs.security.result == 'success') &&
+          needs.lint.result == 'success' &&
+          github.event_name == 'pull_request' }}
+    uses: ./.github/workflows/llm-pr-review.yml
+    permissions:
+      contents: read
+      pull-requests: write
+    with:
+      toolkit-ref: ${{ inputs.toolkit-ref }}
+      config-path: ${{ inputs.config-path }}
+      batch-budget-chars: ${{ inputs.batch-budget-chars }}
+    secrets:
+      openrouter-api-key: ${{ secrets.openrouter-api-key }}
+      judge-token: ${{ secrets.judge-token }}

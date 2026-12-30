@@ -2045,3 +2045,45 @@ None.
 - D-0010 — the secret scanner's deliberate refusal of inline suppression, the
   precedent for stating the two gates' answers separately.
 
+## D-0031 — No package manager is a legitimate stack
+
+- Date: 2026-12-26
+- Status: Accepted
+
+### Decision
+
+`generic-checks.yml` has a closed set of four jobs: tracked-file secret scan
+and Semgrep in parallel, caller lint, then one PR review. Each enabled scan
+must succeed before lint and review; review also requires successful lint
+(D-0001, D-0011). Relative calls keep the workflows together; `toolkit-ref`
+selects the implementation at the release tag by default (D-0006, D-0007).
+
+### Rationale
+
+SQL, documentation, configuration and IaC repositories need neither a dummy
+package manifest nor a test runner. Turning off Python and JS jobs leaves
+skipped checks; assembling individual workflows duplicates the cost gate.
+Instead, omit package audits, language gates and coverage entirely. The
+consumer supplies its own linter rather than the toolkit choosing a SQL
+dialect or installing a tool for every repository.
+
+### Consequences
+
+- Review defaults **on** here only, an exception to D-0004 so all four jobs
+  run on a successful default PR. This costs money and requires an OpenRouter
+  key. Disable review for secret-free runs and avoid duplicate reviews (D-0020).
+- Empty lint is a successful no-op, not a skipped job. Non-empty `lint-command`
+  is trusted workflow code passed through the environment (D-0029) and then
+  deliberately interpreted by Bash. Never derive it from PR data. The job has
+  read-only contents access and receives no judge secrets.
+- Require the deterministic checks themselves for merge protection: GitHub
+  does not block a merge on a skipped downstream review.
+- The D-0019 canary runs without judges. It scopes Semgrep to a manifest-free
+  fixture, scans all tracked files for secrets, then checks that the scanner
+  accepts clean SQL and rejects a marker planted only in a temporary copy.
+
+### Inspiration & References
+
+- [Issue #87](https://github.com/LuisArteaga/quality-gates-toolkit/issues/87)
+- [GitHub Actions: skipped jobs and required checks](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions)
+

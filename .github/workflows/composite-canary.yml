@@ -1,8 +1,8 @@
 name: Composite canary
 
-# Runtime verification of the composite entry point (D-0019): ci.yml now
-# self-tests the micro-workflows directly, so this workflow is the only
-# GitHub-side exercise of pr-checks.yml — a nightly run from the default
+# Runtime verification of the polyglot and generic composites (D-0019):
+# ci.yml self-tests the micro-workflows directly, so this workflow runs
+# pr-checks.yml and generic-checks.yml nightly from the default
 # branch, plus manual dispatches from the release checklist BEFORE a tag is
 # cut, so a broken composite cannot reach a tag unexercised.
 #
@@ -65,3 +65,31 @@ jobs:
       prefetch-tree-sitter: true
       enable-llm-review: false
       toolkit-ref: ${{ github.sha }}
+
+  generic:
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/generic-checks.yml
+    with:
+      toolkit-ref: ${{ github.sha }}
+      enable-llm-review: false
+      scan-paths: "fixtures/generic"
+      # The secret-scan job checks all tracked files. Plant the synthetic
+      # marker only in a temporary copy after the clean control passes.
+      lint-command: |
+        set -euo pipefail
+        fixture=$(mktemp -d)
+        trap 'rm -rf "$fixture"' EXIT
+        cp -R fixtures/generic/. "$fixture/"
+        [[ ! -e "$fixture/pyproject.toml" && ! -e "$fixture/package.json" ]]
+        query="$fixture/query.sql"
+        [[ -s "$query" ]]
+        python3 scripts/secret_scan.py "$query"
+        printf '\n-- %s%s\n' 'ghp_' 'CanaryOnly1234' >> "$query"
+        rc=0
+        output=$(python3 scripts/secret_scan.py "$query" 2>&1) || rc=$?
+        if [[ $rc != 1 || "$output" != *"$query: [github-pat]"* ]]; then
+          echo 'Expected the secret scanner to reject the planted marker.' >&2
+          exit 1
+        fi
