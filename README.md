@@ -84,6 +84,35 @@ For repositories that are not Python-only, the
 [Which entry point?](#which-entry-point) table maps your language mix to the
 right composite.
 
+### No package manager (SQL, docs, configuration, IaC)
+
+Use `generic-checks.yml` with a release containing it (currently unreleased;
+replace `RELEASE_TAG` below). **Paid review defaults on** for this entry point.
+This example limits it to same-repository PRs. For deterministic checks only,
+set `enable-llm-review: false` and omit `secrets`.
+
+```yaml
+on: pull_request
+jobs:
+  checks:
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: LuisArteaga/quality-gates-toolkit/.github/workflows/generic-checks.yml@RELEASE_TAG
+    with:
+      enable-llm-review: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+      lint-command: |
+        pipx run --spec sqlfluff==3.3.1 sqlfluff lint --dialect snowflake
+    secrets:
+      openrouter-api-key: ${{ secrets.OPENROUTER_API_KEY }}
+```
+
+Omit `lint-command` to keep a successful no-op lint job. Otherwise supply
+**trusted, static Bash only**: the job executes it at the repository root
+with `-e` and `pipefail`. Never build the command from PR fields. A nonzero
+exit fails lint and prevents review. Require lint and both scans in branch
+protection, not just review: a skipped review does not block merging.
+
 ### Language toggles
 
 The composite's gate toggles are language-scoped (D-0013):
@@ -138,6 +167,7 @@ the JS micro-workflows directly — see
 | `pr-checks.yml` | **Opinionated composite entry point.** Orchestrates all gates as jobs and centrally enforces the ordering policy (deterministic gates before LLM review — the cost gate). Language-scoped toggles (D-0013): Python gates on by default, JS gates opt-in. |
 | `python-checks.yml` | **Python language composite (D-0020).** The Python gate group as one `uses:` — skip-free for Python-only callers (no disabled-gate noise). Optional embedded LLM review (default off) and secret scan (default on). |
 | `js-checks.yml` | **JS language composite (D-0020).** The three JS gates as one `uses:` — skip-free for JS/TS callers. Optional embedded LLM review (default off) and secret scan (default on). |
+| `generic-checks.yml` | **Generic composite (D-0031).** Secret scan, Semgrep, optional caller lint and paid PR review (default on). No package manager required. |
 | `lint.yml` | ruff lint + format check + mypy with toolkit-pinned tool versions. Installs the caller project (`pip install -e ".[dev]" || pip install -e .`, best-effort) plus `extra-pip-packages` first, so mypy sees the caller's dependency surface. |
 | `test.yml` | pytest with coverage, floor enforcement (`coverage-floor` is required), uploads `coverage.json` as an artifact. Installs the caller via `pip install -e ".[dev]"` — strict, no fallback (D-0014): pytest comes from the caller's dev extra. |
 | `diff-coverage.yml` | 100% changed-line coverage gate (consumes the coverage artifact; PR events only). |
@@ -178,6 +208,11 @@ it.
 "Zero local setup" means no toolkit checkout and no PAT for tooling — the
 gates still expect the *caller* project to be self-contained:
 
+- **Generic checks:** no installable project, `package.json` or test runner
+  required. Supply any lint tooling in `lint-command`. Grant `contents: read`
+  and `pull-requests: write` even when disabling review: GitHub validates the
+  called jobs' permissions before evaluating their conditions. Forward the
+  OpenRouter key for the default PR review.
 - **Python repos:** pip-installable (`pyproject.toml`, `setup.py`, or
   `setup.cfg`). The two Python gates install the caller differently, and
   the asymmetry is deliberate (D-0014):
@@ -214,6 +249,7 @@ gates still expect the *caller* project to be self-contained:
 |---|---|---|
 | Python-only, wants one `uses:` | Composite `python-checks.yml` (D-0020) | Every gate runs — no `Skipped` entries by construction |
 | Pure JS/TS, wants one `uses:` | Composite `js-checks.yml` (D-0020) | Every gate runs — no `Skipped` entries by construction |
+| No package manager (SQL, docs, config, IaC) | Composite `generic-checks.yml` (D-0031) | Every gate runs — no `Skipped` entries by construction on a successful default PR |
 | Polyglot (Python + JS), wants the opinionated suite | Composite `pr-checks.yml` | Every **enabled** gate runs; disabled gates (the JS group by default) appear as `Skipped` |
 | Skip-free with hand-picked gates | Micro-workflows directly — the toolkit's own `ci.yml` is the live example (D-0019) | Every called gate runs |
 
@@ -248,7 +284,8 @@ check's exit code is the merge gate (D-0005). The toolkit's own CI runs
 exactly this PAT-free path on every one of its PRs. The repo secret name
 `JUDGE_GH_TOKEN` below is the convention this repository documents for the
 optional input — the input names are the contract. Deterministic-only usage
-(`enable-llm-review: false`, the default) reads no secrets at all.
+(`enable-llm-review: false`) needs no caller secrets. This is the default
+except in `generic-checks.yml`, where paid PR review defaults **on**.
 
 ### `OPENROUTER_API_KEY`
 
@@ -403,6 +440,20 @@ gates ON (the caller chose that entry point); `enable-llm-review` defaults
 | `diff-exclude` | string | `""` | both — space-separated git pathspecs excluded from the judge diff (e.g. `uv.lock package-lock.json`). |
 | `batch-budget-chars` | string | `""` (effective `200000`) | both — per-batch character budget for splitting the judge diff. Raise it (e.g. `500000`) so large PRs are judged whole — small batches make judges report "tests missing" for files whose tests landed in another batch. |
 | `toolkit-ref` | string | `"v1.9.3"` | both — ref of the toolkit checkout — secret scanner, judges, and the Semgrep wrapper `security.yml` runs. Overrides are deliberate. |
+
+### Generic composite (`generic-checks.yml`)
+
+| Input | Type | Default | Purpose |
+|---|---|---|---|
+| `toolkit-ref` | string | same release tag | Toolkit implementation checkout. |
+| `scan-paths` | string | `.` | Space-separated Semgrep targets only. |
+| `enable-secret-scan` | boolean | `true` | Scan all tracked files, independent of `scan-paths`. |
+| `enable-security` | boolean | `true` | Run the security job. No pip-audit or custom ruleset input here. |
+| `enable-semgrep` | boolean | `true` | Run Semgrep with `auto`; disabling this step does not disable job setup. |
+| `enable-llm-review` | boolean | **`true`** | Paid review on pull requests after lint and all enabled scans succeed. |
+| `config-path` | string | `config/factory.json` | Judge configuration relative to the caller root. |
+| `batch-budget-chars` | string | `"200000"` | Diff character budget per judge batch. |
+| `lint-command` | string | `""` | Trusted Bash at the caller root after enabled scans succeed. Empty succeeds without linting. |
 
 ### Micro-workflows
 

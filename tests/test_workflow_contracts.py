@@ -321,6 +321,7 @@ def test_no_secrets_inherit_anywhere():
     for name in [
         *MICRO_WORKFLOWS,
         *LANGUAGE_COMPOSITES,
+        "generic-checks.yml",
         "pr-checks.yml",
         "ci.yml",
         "composite-canary.yml",
@@ -574,6 +575,7 @@ def test_third_party_actions_are_sha_pinned():
     for name in (
         *MICRO_WORKFLOWS,
         *LANGUAGE_COMPOSITES,
+        "generic-checks.yml",
         "pr-checks.yml",
         "ci.yml",
         "composite-canary.yml",
@@ -798,6 +800,137 @@ def test_polyglot_composite_does_not_grow_language_toggles():
 
 
 # ---------------------------------------------------------------------------
+# Generic composite (D-0031)
+# ---------------------------------------------------------------------------
+
+
+def test_generic_call_contract():
+    wf = _load("generic-checks.yml")
+    assert set(_triggers(wf)) == {"workflow_call"}
+    inputs = _call_inputs(wf)
+    assert not any(item.get("required") for item in inputs.values())
+    assert {k: (v["type"], v["default"]) for k, v in inputs.items()} == {
+        "toolkit-ref": (
+            "string",
+            _call_inputs(_load("security.yml"))["toolkit-ref"]["default"],
+        ),
+        "scan-paths": ("string", "."),
+        "enable-secret-scan": ("boolean", True),
+        "enable-security": ("boolean", True),
+        "enable-semgrep": ("boolean", True),
+        "enable-llm-review": ("boolean", True),
+        "config-path": ("string", "config/factory.json"),
+        "batch-budget-chars": ("string", "200000"),
+        "lint-command": ("string", ""),
+    }
+    secrets = _triggers(wf)["workflow_call"]["secrets"]
+    assert set(secrets) == {"openrouter-api-key", "judge-token"}
+    assert all(s["required"] is False for s in secrets.values())
+
+
+def test_generic_gate_graph_and_cost_guard():
+    jobs = _jobs(_load("generic-checks.yml"))
+    assert {k: set(v.get("needs", [])) for k, v in jobs.items()} == {
+        "secretscan": set(),
+        "security": set(),
+        "lint": {"secretscan", "security"},
+        "llmreview": {"secretscan", "security", "lint"},
+    }
+    assert jobs["secretscan"]["if"] == "inputs.enable-secret-scan"
+    assert jobs["security"]["if"] == "inputs.enable-security"
+    scans = (
+        "!cancelled() && "
+        "(!inputs.enable-secret-scan || needs.secretscan.result == 'success') && "
+        "(!inputs.enable-security || needs.security.result == 'success')"
+    )
+    assert " ".join(jobs["lint"]["if"].split()) == "${{ " + scans + " }}"
+    assert " ".join(jobs["llmreview"]["if"].split()) == (
+        "${{ inputs.enable-llm-review && "
+        + scans
+        + " && needs.lint.result == 'success' && github.event_name == 'pull_request' }}"
+    )
+    for job in jobs.values():
+        assert not job.get("continue-on-error")
+
+
+def test_generic_calls_and_secret_boundary():
+    jobs = _jobs(_load("generic-checks.yml"))
+    for key in ("secretscan", "security", "lint"):
+        assert jobs[key]["permissions"] == {"contents": "read"}
+        assert "secrets" not in jobs[key]
+    ref = {"toolkit-ref": "${{ inputs.toolkit-ref }}"}
+    assert jobs["secretscan"]["uses"] == "./.github/workflows/secret-scan.yml"
+    assert jobs["secretscan"]["with"] == ref
+    assert jobs["security"]["uses"] == "./.github/workflows/security.yml"
+    assert jobs["security"]["with"] == {
+        **ref,
+        "scan-paths": "${{ inputs.scan-paths }}",
+        "enable-semgrep": "${{ inputs.enable-semgrep }}",
+        "enable-pip-audit": False,
+    }
+    judge = jobs["llmreview"]
+    assert judge["uses"] == "./.github/workflows/llm-pr-review.yml"
+    assert judge["with"] == {
+        **ref,
+        "config-path": "${{ inputs.config-path }}",
+        "batch-budget-chars": "${{ inputs.batch-budget-chars }}",
+    }
+    assert judge["secrets"] == {
+        "openrouter-api-key": "${{ secrets.openrouter-api-key }}",
+        "judge-token": "${{ secrets.judge-token }}",
+    }
+
+
+def test_generic_lint_runs_at_root_and_propagates_failure(tmp_path):
+    lint = _jobs(_load("generic-checks.yml"))["lint"]
+    checkout, run = lint["steps"]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["if"] == "inputs.lint-command != ''"
+    assert checkout["with"] == {"persist-credentials": False}
+    assert "if" not in run and "working-directory" not in run
+    assert not run.get("continue-on-error")
+    assert run["env"] == {"LINT_COMMAND": "${{ inputs.lint-command }}"}
+    (tmp_path / "query.sql").write_text("SELECT 1;")
+    for command, expected in [
+        ("", 0),
+        ("[[ -s query.sql ]]", 0),
+        ("exit 7", 7),
+        ("false | true", 1),
+    ]:
+        result = subprocess.run(
+            ["bash", "-c", run["run"]],
+            cwd=tmp_path,
+            env={"PATH": os.environ["PATH"], "LINT_COMMAND": command},
+        )
+        assert result.returncode == expected, command
+
+
+def test_generic_canary_requires_real_detection(tmp_path):
+    job = _jobs(_load("composite-canary.yml"))["generic"]
+    assert job["uses"] == "./.github/workflows/generic-checks.yml"
+    assert job["permissions"] == {"contents": "read", "pull-requests": "write"}
+    assert "secrets" not in job and "if" not in job
+    inputs = job["with"]
+    assert inputs == {
+        "toolkit-ref": "${{ github.sha }}",
+        "enable-llm-review": False,
+        "scan-paths": "fixtures/generic",
+        "lint-command": inputs["lint-command"],
+    }
+    root = WORKFLOWS.parent.parent
+    (tmp_path / "fixtures").symlink_to(root / "fixtures", target_is_directory=True)
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    scanner = scripts / "secret_scan.py"
+    scanner.write_bytes((root / "scripts" / scanner.name).read_bytes())
+    command = ["bash", "-c", inputs["lint-command"]]
+    subprocess.run(command, cwd=tmp_path, check=True)
+    # A scanner that accepts everything must fail the planted-marker control.
+    scanner.write_text("raise SystemExit(0)\n")
+    assert subprocess.run(command, cwd=tmp_path).returncode != 0
+
+
+# ---------------------------------------------------------------------------
 # Self-test harness + composite canary (D-0019)
 # ---------------------------------------------------------------------------
 
@@ -885,7 +1018,7 @@ def test_composite_canary_triggers_on_schedule_and_dispatch_only():
 
 def test_composite_canary_runs_the_composite_with_judges_disabled():
     jobs = _jobs(_load("composite-canary.yml"))
-    assert set(jobs) == {"canary"}, "the canary runs exactly one composite call"
+    assert set(jobs) == {"canary", "generic"}
     job = jobs["canary"]
     with_ = job["with"]
     assert job["uses"] == "./.github/workflows/pr-checks.yml"
@@ -920,9 +1053,8 @@ def test_micro_workflows_use_least_privilege_permissions():
     # Only the review workflow may write.
     llm_permissions = _load("llm-pr-review.yml")["permissions"]
     assert llm_permissions == {"contents": "read", "pull-requests": "write"}
-    # Language composites follow the same shape as the polyglot composite:
-    # contents: read at the top level, one writing job (the judges).
-    for name in LANGUAGE_COMPOSITES:
+    # Language and generic composites: only the judges can write.
+    for name in (*LANGUAGE_COMPOSITES, "generic-checks.yml"):
         assert _load(name).get("permissions") == {"contents": "read"}, name
         llm = _jobs(_load(name))["llmreview"]
         assert llm["permissions"] == {"contents": "read", "pull-requests": "write"}, (

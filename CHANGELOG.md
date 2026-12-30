@@ -10,6 +10,15 @@ Each section below is mirrored verbatim into the matching
 (D-0018). Release 1.5.0 was never cut: its content shipped in the combined
 1.6.0 release.
 
+## [Unreleased]
+
+### Added
+
+- `generic-checks.yml` for SQL, docs, configuration and IaC repositories
+  without a package manager (#87, D-0031). Secret scanning and Semgrep precede
+  optional caller lint. Paid PR review defaults **on**; set
+  `enable-llm-review: false` for deterministic checks without secrets.
+
 ## [1.9.3] - 2026-09-28
 
 Carries the judge job's token-capability probe (issue #92). The workflow, test
