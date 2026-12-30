@@ -174,7 +174,7 @@ jobs:
         if: inputs.prefetch-tree-sitter
         continue-on-error: true
         run: |
-          pip install -q tree-sitter-language-pack
+          pip install -q tree-sitter-language-pack==1.16.1
           python3 -c "
           import tree_sitter_language_pack as tsp
           try:

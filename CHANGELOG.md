@@ -19,6 +19,11 @@ Each section below is mirrored verbatim into the matching
   optional caller lint. Paid PR review defaults **on**; set
   `enable-llm-review: false` for deterministic checks without secrets.
 
+### Fixed
+
+- Pin the parser pack used by toolkit tests and judge prefetch to 1.16.1.
+  Version 2.3.0 lacks `get_parser` and `prefetch`, breaking fresh CI installs.
+
 ## [1.9.3] - 2026-09-28
 
 Carries the judge job's token-capability probe (issue #92). The workflow, test

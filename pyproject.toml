@@ -82,7 +82,8 @@ dev = [
     "ruff",
     "mypy",
     "pyyaml",
-    "tree-sitter-language-pack",
+    # Keep in sync with llm-pr-review.yml: 2.3.0 lacks get_parser and prefetch.
+    "tree-sitter-language-pack==1.16.1",
     "opentelemetry-api",
     "opentelemetry-sdk",
     "opentelemetry-exporter-otlp",

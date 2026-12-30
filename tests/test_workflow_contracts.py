@@ -1132,6 +1132,23 @@ def test_pre_commit_hooks_declare_python_tool_hooks():
         assert hook.get("always_run") is True
 
 
+def test_judge_prefetch_installs_the_parser_pack_exercised_by_ci():
+    import tomllib
+
+    import tree_sitter_language_pack as pack
+
+    with (WORKFLOWS.parent.parent / "pyproject.toml").open("rb") as f:
+        dev = tomllib.load(f)["project"]["optional-dependencies"]["dev"]
+    (pin,) = [dep for dep in dev if dep.startswith("tree-sitter-language-pack==")]
+    (judge,) = _jobs(_load("llm-pr-review.yml")).values()
+    (prefetch,) = [
+        s for s in judge["steps"] if s.get("if") == "inputs.prefetch-tree-sitter"
+    ]
+    assert f"pip install -q {pin}" in prefetch["run"].splitlines()
+    assert callable(pack.get_parser) and callable(pack.prefetch)
+    assert callable(pack.downloaded_languages)
+
+
 def test_pyproject_is_installable_and_exposes_secret_scan_script():
     import tomllib
 
